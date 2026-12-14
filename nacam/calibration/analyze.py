@@ -81,21 +81,23 @@ def sigma_lut_measured(curve: dict, min_sigma: float = 0.5) -> np.ndarray:
     if len(lv) < 8:
         return sigma_lut_from_fit(curve["a"], curve["b"])
     sd = np.sqrt(var)
-    k = 7                                      # running median over 7 levels
+    k = 15                                     # running median over 15 levels
     pad = np.pad(sd, k // 2, mode="edge")
     smooth = np.array([np.median(pad[i:i + k]) for i in range(len(sd))])
     lut = np.interp(np.arange(256), lv, smooth)  # flat beyond the measured ends
     return np.maximum(lut, min_sigma).astype(np.float32)
 
 
-def shading_map(flat_stack: np.ndarray, k: int = 15) -> np.ndarray:
-    """A5: shading h(x, y), scaled so its brightest point is 1.
+def shading_map(flat_stack: np.ndarray, k: int = 15, return_gradient: bool = False):
+    """A5: lens shading (vignetting) h(x, y), scaled so its brightest point is 1.
 
-    Vignetting is a smooth fall-off from the centre, but a real white card
-    has texture, folds and uneven light. So instead of using the mean flat
-    frame directly, a smooth surface is fitted to it by least squares:
-        h = c0 + c1 x + c2 y + c3 x^2 + c4 xy + c5 y^2 + c6 r^4
-    Texture cannot follow such a surface, so it is left out of h.
+    Vignetting is radially symmetric about the image centre, so a radial
+    surface is fitted to the mean flat frame by least squares:
+        h = c0 + c2 r^2 + c4 r^4
+    A white card under a ceiling lamp is also brighter on one side. That
+    tilt is a lighting problem, not a lens property, so it is fitted
+    separately (terms in x and y) and left out of h; its size is returned
+    as a warning when ``return_gradient`` is True.
     """
     flat = np.asarray(flat_stack, dtype=np.float32).mean(axis=0)
     flat = filters.median(flat, 5)               # remove defects and noise spikes
@@ -103,12 +105,17 @@ def shading_map(flat_stack: np.ndarray, k: int = 15) -> np.ndarray:
     ys, xs = np.mgrid[0:h:4, 0:w:4]
     x = (xs - w / 2) / (w / 2)
     y = (ys - h / 2) / (h / 2)
-    design = lambda x, y: np.stack([np.ones_like(x), x, y, x * x, x * y, y * y, (x * x + y * y) ** 2], -1)
-    coef, *_ = np.linalg.lstsq(design(x, y).reshape(-1, 7), flat[ys, xs].ravel(), rcond=None)
+    r2 = x * x + y * y
+    design = np.stack([np.ones_like(x), r2, r2 * r2, x, y, x * y], -1).reshape(-1, 6)
+    coef, *_ = np.linalg.lstsq(design, flat[ys, xs].ravel(), rcond=None)
     yy, xx = np.mgrid[0:h, 0:w]
-    surf = design((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2)) @ coef
-    top = surf.max()
-    return np.clip(surf / max(top, 1e-6), 0.05, 1.0).astype(np.float32)
+    R2 = ((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2
+    radial = coef[0] + coef[1] * R2 + coef[2] * R2 * R2
+    hmap = np.clip(radial / max(radial.max(), 1e-6), 0.05, 1.0).astype(np.float32)
+    if return_gradient:
+        tilt = 100 * (abs(coef[3]) + abs(coef[4])) / max(abs(coef[0]), 1e-6)
+        return hmap, float(tilt)
+    return hmap
 
 
 def defect_pixels(dark_stack: np.ndarray | None, flat_stack: np.ndarray,
@@ -212,7 +219,7 @@ def build_profile(name: str, flat_stack: np.ndarray, static_stack: np.ndarray,
     """Run all of Module A and return (profile, details for plotting)."""
     flat_stack = np.asarray(flat_stack, dtype=np.float32)
     static_stack = np.asarray(static_stack, dtype=np.float32)
-    shading = shading_map(flat_stack)
+    shading, tilt = shading_map(flat_stack, return_gradient=True)
     hot, dead = defect_pixels(dark_stack, flat_stack, shading)
     defects = np.concatenate([hot, dead]) if len(hot) + len(dead) else np.zeros((0, 2), np.int32)
 
@@ -247,6 +254,8 @@ def build_profile(name: str, flat_stack: np.ndarray, static_stack: np.ndarray,
         noise_fit_error=rep.best.error, impulse_fraction=rep.impulse_fraction,
         shading=shading, hot_pixels=hot, dead_pixels=dead,
         denoise=method, sigma_lut_filtered=lut_f, averaging=avg,
-        notes=f"brightness drift during still-scene capture: {drift:.2f} grey levels")
+        notes=f"brightness drift during still-scene capture: {drift:.2f} grey levels; "
+              f"uneven light on the white card: {tilt:.0f}% side to side"
+              + (" (redo the white step with the paper over the lens, facing a bright wall)" if tilt > 15 else ""))
     details = {"noise_report": rep, "curve": curve, "mean": mean, "std": std}
     return prof, details
