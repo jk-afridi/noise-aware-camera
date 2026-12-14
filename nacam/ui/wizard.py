@@ -12,6 +12,8 @@ from ..calibration.analyze import build_profile
 from ..sim import SimCamera
 from ..sources import SimSource, grab
 
+SETTLE_FRAMES = 45   # about 1.5-3 s of frames thrown away before each capture
+
 STEPS = [
     ("dark", "Step 1/3  DARK: cover the lens completely", 20, True),
     ("flat", "Step 2/3  FLAT: fill the view with an evenly lit white card", 20, False),
@@ -61,6 +63,9 @@ def run_wizard(source, name: str, interactive: bool = True, n_static: int = 64):
             if r == "skip" and optional:
                 print(f"  skipped {key}")
                 continue
+        if sim is None:
+            print("  hold still, letting the camera's auto-exposure settle ...")
+            grab(source, SETTLE_FRAMES)          # discard: exposure is still changing
         print(f"  capturing {n} {key} frames ...")
         stacks[key] = grab(source, n)
     if sim is not None:

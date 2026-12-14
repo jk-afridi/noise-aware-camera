@@ -152,6 +152,11 @@ def averaging_experiment(static_stack: np.ndarray) -> dict[int, float]:
     """A4: noise left after averaging K frames, measured against an
     independent reference made from the second half of the stack."""
     s = np.asarray(static_stack, dtype=np.float64)
+    # Lecture 6: averaging only helps when frames are registered. A webcam's
+    # auto-exposure or light flicker shifts the whole frame's brightness, so
+    # each frame's mean is aligned first; the size of that drift is reported.
+    means = s.mean(axis=(1, 2))
+    s = s - (means - means.mean())[:, None, None]
     n = len(s)
     ref = s[n // 2:].mean(axis=0)
     nref = n - n // 2
@@ -190,6 +195,7 @@ def build_profile(name: str, flat_stack: np.ndarray, static_stack: np.ndarray,
     method = denoise_method or choose_filter(rep)
     lut_f = filtered_sigma_lut(static_stack, method, lut, shading, defects) if method != "none" else None
     avg = averaging_experiment(static_stack) if len(static_stack) >= 4 else {}
+    drift = float(np.ptp(static_stack.mean(axis=(1, 2))))
 
     prof = CalibrationProfile(
         name=name, width=shading.shape[1], height=shading.shape[0],
@@ -197,6 +203,7 @@ def build_profile(name: str, flat_stack: np.ndarray, static_stack: np.ndarray,
         noise_model=rep.best.model, noise_params={k: float(v) for k, v in rep.best.params.items()},
         noise_fit_error=rep.best.error, impulse_fraction=rep.impulse_fraction,
         shading=shading, hot_pixels=hot, dead_pixels=dead,
-        denoise=method, sigma_lut_filtered=lut_f, averaging=avg)
+        denoise=method, sigma_lut_filtered=lut_f, averaging=avg,
+        notes=f"brightness drift during still-scene capture: {drift:.2f} grey levels")
     details = {"noise_report": rep, "curve": curve, "mean": mean, "std": std}
     return prof, details

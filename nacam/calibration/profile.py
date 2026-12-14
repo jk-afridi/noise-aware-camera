@@ -49,6 +49,7 @@ class CalibrationProfile:
             "hot_pixels": int(len(self.hot_pixels)), "dead_pixels": int(len(self.dead_pixels)),
             "impulse_fraction": round(self.impulse_fraction, 5),
             "denoise": self.denoise,
+            "notes": self.notes,
         }
 
     # ---- persistence ----

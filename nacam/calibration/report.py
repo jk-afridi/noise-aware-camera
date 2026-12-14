@@ -29,6 +29,12 @@ def plot_report(profile: CalibrationProfile, details: dict | None, path: str):
             a.plot(z, f.pdf(z), color=col, lw=2 if col == ACC else 1.2,
                    label=f"{f.model} (fit error {f.error:.3f})")
         a.legend(fontsize=8, frameon=False)
+    elif profile.noise_model in ("gaussian",):
+        from ..dip.noise import PDFS
+        m, sg = profile.noise_params["mean"], profile.noise_params["sigma"]
+        z = np.linspace(m - 4 * sg, m + 4 * sg, 300)
+        a.plot(z, PDFS["gaussian"](z, m, sg), color=ACC, lw=2, label="fitted PDF (histogram not stored)")
+        a.legend(fontsize=8, frameon=False)
     a.set_title(f"Noise model: {s['noise_model']}  (A2, Lectures 10-11)", fontsize=10, loc="left")
     a.set_xlabel("intensity in a flat patch")
 
