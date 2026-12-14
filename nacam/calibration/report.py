@@ -44,8 +44,9 @@ def plot_report(profile: CalibrationProfile, details: dict | None, path: str):
         cv = details["curve"]
         a.scatter(cv["levels"], np.sqrt(cv["var"]), s=8, color=MUTE, label="measured (per level)")
     i = np.arange(256)
-    a.plot(i, profile.sigma_lut, color=ACC, lw=2,
-           label=f"fit: var = {profile.var_fit[0]:.1f} + {profile.var_fit[1]:.3f} I")
+    a.plot(i, np.sqrt(profile.var_fit[0] + profile.var_fit[1] * i), color=MUTE, lw=1, ls=":",
+           label=f"textbook line: var = {profile.var_fit[0]:.1f} + {profile.var_fit[1]:.3f} I")
+    a.plot(i, profile.sigma_lut, color=ACC, lw=2, label="used by the detector (measured)")
     if profile.sigma_lut_filtered is not None:
         a.plot(i, profile.sigma_lut_filtered, color=INK, lw=1.2, ls="--",
                label=f"after {profile.denoise} filter")

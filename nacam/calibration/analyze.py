@@ -44,8 +44,8 @@ def noise_vs_intensity(mean: np.ndarray, std: np.ndarray, valid: np.ndarray | No
     for i in np.unique(lvl[ok]):
         v = var[ok & (lvl == i)]
         if v.size >= min_count:
-            v = np.sort(v)[: max(1, int(0.99 * v.size))]   # trim the top 1 %
-            levels.append(i); counts.append(v.size); vbin.append(v.mean())
+            # median: pixels on object edges flicker and would inflate a mean
+            levels.append(i); counts.append(v.size); vbin.append(float(np.median(v)))
     levels, counts, vbin = map(np.asarray, (levels, counts, vbin))
     # a level closer than 2.5 sigma to 0 or 255 is clipped: its noise is hidden
     sd = np.sqrt(vbin)
@@ -69,13 +69,46 @@ def sigma_lut_from_fit(a: float, b: float) -> np.ndarray:
     return np.sqrt(a + b * np.arange(256, dtype=np.float64)).astype(np.float32)
 
 
+def sigma_lut_measured(curve: dict, min_sigma: float = 0.5) -> np.ndarray:
+    """sigma(I) from the measured points themselves, smoothed across levels.
+
+    Real webcams process their images (gamma, internal denoising), so their
+    noise does not follow the textbook straight line var = a + b*I. Where
+    enough levels were measured, the measured curve is used; levels outside
+    the measured range take the nearest measured value.
+    """
+    lv, var = curve["levels"], curve["var"]
+    if len(lv) < 8:
+        return sigma_lut_from_fit(curve["a"], curve["b"])
+    sd = np.sqrt(var)
+    k = 7                                      # running median over 7 levels
+    pad = np.pad(sd, k // 2, mode="edge")
+    smooth = np.array([np.median(pad[i:i + k]) for i in range(len(sd))])
+    lut = np.interp(np.arange(256), lv, smooth)  # flat beyond the measured ends
+    return np.maximum(lut, min_sigma).astype(np.float32)
+
+
 def shading_map(flat_stack: np.ndarray, k: int = 15) -> np.ndarray:
-    """A5: h(x, y) = smoothed mean flat frame, scaled so its brightest part is 1."""
+    """A5: shading h(x, y), scaled so its brightest point is 1.
+
+    Vignetting is a smooth fall-off from the centre, but a real white card
+    has texture, folds and uneven light. So instead of using the mean flat
+    frame directly, a smooth surface is fitted to it by least squares:
+        h = c0 + c1 x + c2 y + c3 x^2 + c4 xy + c5 y^2 + c6 r^4
+    Texture cannot follow such a surface, so it is left out of h.
+    """
     flat = np.asarray(flat_stack, dtype=np.float32).mean(axis=0)
     flat = filters.median(flat, 5)               # remove defects and noise spikes
-    smooth = filters.arithmetic_mean(flat, k)    # remove the target's texture
-    top = np.percentile(smooth, 99.5)
-    return np.clip(smooth / max(top, 1e-6), 0.05, 1.0).astype(np.float32)
+    h, w = flat.shape
+    ys, xs = np.mgrid[0:h:4, 0:w:4]
+    x = (xs - w / 2) / (w / 2)
+    y = (ys - h / 2) / (h / 2)
+    design = lambda x, y: np.stack([np.ones_like(x), x, y, x * x, x * y, y * y, (x * x + y * y) ** 2], -1)
+    coef, *_ = np.linalg.lstsq(design(x, y).reshape(-1, 7), flat[ys, xs].ravel(), rcond=None)
+    yy, xx = np.mgrid[0:h, 0:w]
+    surf = design((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2)) @ coef
+    top = surf.max()
+    return np.clip(surf / max(top, 1e-6), 0.05, 1.0).astype(np.float32)
 
 
 def defect_pixels(dark_stack: np.ndarray | None, flat_stack: np.ndarray,
@@ -183,14 +216,24 @@ def build_profile(name: str, flat_stack: np.ndarray, static_stack: np.ndarray,
     hot, dead = defect_pixels(dark_stack, flat_stack, shading)
     defects = np.concatenate([hot, dead]) if len(hot) + len(dead) else np.zeros((0, 2), np.int32)
 
-    rep = noise.estimate(flat_patch(flat_stack, defects))
+    # A2: noise samples = one flat frame minus the mean flat frame, around the
+    # patch's mean level. Subtracting the mean removes the card's texture and
+    # the shading, which a single-frame patch would mistake for noise.
+    resid = flat_stack[0] - flat_stack.mean(axis=0)
+    patch_level = float(np.mean(flat_patch(flat_stack, defects)))
+    keep = np.ones(resid.shape, dtype=bool)
+    if len(defects):
+        keep[defects[:, 0], defects[:, 1]] = False
+    n_fr = len(flat_stack)
+    scale = np.sqrt(n_fr / (n_fr - 1)) if n_fr > 1 else 1.0   # the mean shares this frame's noise
+    rep = noise.estimate(patch_level + scale * resid[keep])
 
     valid = np.ones(shading.shape, dtype=bool)
     if len(defects):
         valid[defects[:, 0], defects[:, 1]] = False
     mean, std = temporal_stats(static_stack)
     curve = noise_vs_intensity(mean, std, valid)
-    lut = sigma_lut_from_fit(curve["a"], curve["b"])
+    lut = sigma_lut_measured(curve)
 
     method = denoise_method or choose_filter(rep)
     lut_f = filtered_sigma_lut(static_stack, method, lut, shading, defects) if method != "none" else None
