@@ -38,7 +38,7 @@ def test_calibration_shading_matches_vignetting(dim_profile):
 
 def test_noise_model_is_gaussian(dim_profile):
     assert dim_profile.noise_model == "gaussian"
-    assert dim_profile.denoise == "adaptive_local"
+    assert dim_profile.denoise == "mean"
 
 
 def test_profile_round_trip(tmp_path, dim_profile):

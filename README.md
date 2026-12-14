@@ -7,7 +7,7 @@ A camera system that **measures its own sensor noise and lens shading first**, t
 **Our approach.** Replace the guessed threshold with numbers measured from the camera:
 
 1. **Calibrate once** (Module A): capture dark frames, frames of a white card and a still scene. From them we estimate the noise model, the noise standard deviation at every brightness σ(I), the shading map h(x, y) and the hot/dead pixels.
-2. **Detect live** (Module B): each frame is repaired, shading-corrected and denoised with the filter that matches the measured noise. Each pixel then gets its own threshold `T = k · σ(I) · √(1 + α/(2 − α))`.
+2. **Detect live** (Module B): each frame is repaired, shading-corrected and denoised with the filter that matches the measured noise type. Each pixel then gets its own threshold `T = k · σ_f(I) · √(1 + α/(2 − α))`, where σ_f is the noise measured after that filter and the square root accounts for the noise left in the running-average background.
 
 ## Quick start
 
@@ -25,7 +25,7 @@ python -m nacam live --source http://192.168.1.20:8080/video --profile profiles/
 
 # Experiments and tests
 python -m nacam evaluate          # simulated experiments, writes results/
-python -m pytest                  # 43 tests: lecture examples + agreement with OpenCV
+python -m pytest                  # 43 tests: lecture examples, agreement with OpenCV, end to end
 ```
 
 ### Live monitor keys
@@ -66,8 +66,8 @@ shading map h, bad pixels            noise-matched filter
 | A6 defects | `calibration/analyze.py` | hot pixels from dark frames, dead pixels from flat frames |
 | B2–B3 correction | `detection/stages.py` | median repair of defects, `f = g / h` |
 | B4 stabilisation | `dip/registration.py` | coarse-to-fine SAD translation search + affine warp |
-| B5–B6 detection | `detection/pipeline.py` | selective running-average background, calibrated threshold |
-| B7 filters | `dip/filters.py` | adaptive local / adaptive median chosen from A2 |
+| B5–B6 detection | `detection/pipeline.py` | selective running-average background, calibrated threshold, re-learning after lighting changes |
+| B7 filters | `dip/filters.py` | arithmetic mean for Gaussian-like noise, adaptive median for impulse noise, chosen from A2 (adaptive local available) |
 | B8 objects | `dip/components.py` | run-based 4/8-connected labelling, area filter |
 | B9 zones | `detection/zones.py` | polygon ROI masks, debounced alerts, event log + snapshots |
 
@@ -100,7 +100,7 @@ _Simulated results are added by `python -m nacam evaluate`; see `results/`._
 - If your camera allows it, turn off auto-exposure during calibration and live use.
 - Flat frames: hold a matte white card (or paper over the lens) evenly lit, filling the whole view.
 - Still scene: nothing may move for about 5 seconds, including people in view.
-- Record test videos with `ffmpeg` or a phone, then score them with `python -m nacam score --video clip.mp4 --truth truth.csv --profile profiles/webcam.npz`. The truth CSV holds one `start_frame,end_frame` row per person entering.
+- Record real test clips with `python -m nacam record --source 0 --out recordings/dim.mp4`: press `P` when a person enters and again when they leave, and the ground-truth CSV is written for you. Then compare the detectors on it with `python -m nacam score --video recordings/dim.mp4 --truth recordings/dim_truth.csv --profile profiles/webcam.npz`.
 
 ## Project layout
 

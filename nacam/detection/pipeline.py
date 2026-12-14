@@ -37,8 +37,11 @@ class DetectorConfig:
     alpha: float = 0.04             # background learning rate
     fixed_threshold: float = 25.0   # baseline threshold (grey levels)
     baseline_blur: int = 0          # optional k x k mean pre-filter for the baseline
-    k_sigma: float = 3.5            # calibrated threshold in noise standard deviations
-                                    # (3.5 chosen by the C3 sweep: no false alarms, least delay)
+    k_sigma: float = 2.5            # calibrated threshold in noise standard deviations.
+                                    # The mask median and the minimum area reject most
+                                    # noise, so a per-pixel 2.5 sigma is enough: C5 found
+                                    # no false alarms at k = 2.0-3.0, and k = 3.5 missed
+                                    # people with a noisy camera in near darkness.
     min_area: int = 120             # smallest object kept (pixels)
     connectivity: int = 8
     mask_median: int = 3
@@ -49,8 +52,9 @@ class DetectorConfig:
     use_defects: bool = True
     warmup: int = 25
     on_frames: int = 3
-    off_frames: int = 8
-    global_change: float = 0.4      # foreground fraction that means "the lights changed"
+    off_frames: int = 15            # 1 s hold time at 15 fps
+    global_change: float = 0.4      # foreground fraction that means "the scene changed"
+    light_change: float = 0.12      # relative change of median brightness that means "lights changed"
 
 
 @dataclass
@@ -170,8 +174,11 @@ class Detector:
                       mask=mask)
         res.foreground = float(mask.mean())
 
-        # global change (lights switched, camera moved a lot): re-learn
-        if res.foreground > c.global_change:
+        # global change (lights switched, camera moved a lot): re-learn.
+        # Brightness is compared by the median, which a person covering less
+        # than half of the view cannot move much.
+        ratio = float(np.median(work)) / max(float(np.median(self.bg)), 1e-6)
+        if res.foreground > c.global_change or abs(ratio - 1) > c.light_change:
             self.change_count += 1
             if self.change_count >= 3:
                 self.learn_t = 0

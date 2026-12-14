@@ -106,8 +106,15 @@ def flat_patch(flat_stack: np.ndarray, defects: np.ndarray, frac: float = 0.25) 
 
 
 def choose_filter(report: noise.NoiseReport) -> str:
-    """B7 choice: impulse noise -> adaptive median, otherwise adaptive local."""
-    return "adaptive_median" if report.has_impulse else "adaptive_local"
+    """B7 choice, following Lecture 11:
+    * impulse (salt-and-pepper) noise -> adaptive median filter;
+    * Gaussian, uniform or Erlang noise -> arithmetic mean filter, which the
+      notes recommend for these and which best averages out noise over
+      person-sized regions. (The adaptive local filter keeps edges sharper,
+      but in our near-dark tests it smoothed too little and missed people:
+      use build_profile(denoise_method="adaptive_local") to try it.)
+    """
+    return "adaptive_median" if report.has_impulse else "mean"
 
 
 def filtered_sigma_lut(static_stack: np.ndarray, method: str, sigma_lut: np.ndarray,
