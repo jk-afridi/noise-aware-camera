@@ -92,7 +92,15 @@ The tests in `tests/test_dip.py` reproduce the worked examples from the notes: b
 
 ## Results
 
-_Simulated results are added by `python -m nacam evaluate`; see `results/`._
+Simulated results from `python -m nacam evaluate` (full tables in [`results/results.md`](results/results.md)):
+
+- **Plain fixed threshold in near darkness:** in false alarm 94–99% of the time, 0/10 people detected. **Calibrated:** 0% false-alarm time, 10/10 detected.
+- **Robustness grid (2 cameras × 2 clothing contrasts × 3 light levels):** the calibrated detector (one setting, k = 2.5) works in 11/12 conditions. It misses people only with the noisier camera, low-contrast clothing and near darkness.
+- **Blurred fixed thresholds:** T = 8 and 15 cause false alarms in the dark, and T = 40 misses people. T = 25 happened to work in all 12 conditions.
+- **Honest conclusion:** calibration does not beat a well-chosen fixed threshold. It finds a working threshold automatically from measured noise, with no hand-tuning per camera and light. These are simulator numbers; real recordings (`record` + `score`) are the next step.
+
+![Robustness grid](results/robustness_grid.png)
+![Comparison](results/comparison.png)
 
 ## Tips for real cameras
 
